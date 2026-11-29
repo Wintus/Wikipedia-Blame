@@ -47,11 +47,11 @@ if (import.meta.vitest) {
 				<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>,
 			);
 
-		it('always renders the hidden pageId input', async () => {
+		it('renders the title input', async () => {
 			await act(async () =>
 				renderWithQuery(<PageTitleInput wikiUrl={wikiUrl} />),
 			);
-			expect(screen.getByTestId('pageId-input')).toBeInTheDocument();
+			expect(screen.getByLabelText(/Wiki Article Title:/i)).toBeInTheDocument();
 		});
 	});
 }
