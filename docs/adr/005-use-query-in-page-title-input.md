@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Superseded in part by [ADR-007](007-resolve-page-id-in-search-action.md): the query in `PageTitleInput` remains, but the hidden `pageId` input and submit-time resolution described here were replaced.
 
 ## Context
 
