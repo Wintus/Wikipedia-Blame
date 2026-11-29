@@ -12,19 +12,9 @@ export function PageTitleInput({ wikiUrl }: Props) {
 	const [pageTitle, setPageTitle] = useState('');
 	const [debouncedTitle] = useDebouncedValue(pageTitle.trim(), { wait: 300 });
 
-	const {
-		data: pageId,
-		isLoading,
-		isError,
-		error,
-		refetch,
-	} = useQuery(pageIdQueryOptions(wikiUrl, debouncedTitle));
-
-	// The query is keyed by the debounced title, so its data still belongs to
-	// the previous title until the debounce fires. Hide it in that window: a
-	// submission must never carry a page ID for a title the user has replaced.
-	const resolvedTitle = pageTitle.trim();
-	const isCurrentPageId = resolvedTitle === debouncedTitle;
+	const { isLoading, isError, error, refetch } = useQuery(
+		pageIdQueryOptions(wikiUrl, debouncedTitle),
+	);
 
 	return (
 		<div className="form-group">
@@ -61,13 +51,6 @@ export function PageTitleInput({ wikiUrl }: Props) {
 					</span>
 				</div>
 			)}
-
-			<input
-				type="hidden"
-				name="pageId"
-				value={isCurrentPageId ? (pageId ?? '') : ''}
-				data-testid="pageId-input"
-			/>
 		</div>
 	);
 }
@@ -75,7 +58,7 @@ export function PageTitleInput({ wikiUrl }: Props) {
 // MARK: in-source tests
 if (import.meta.vitest) {
 	const { describe, it, expect, vi, beforeEach, afterAll } = import.meta.vitest;
-	const { render, screen, act, waitFor, waitForElementToBeRemoved, fireEvent } =
+	const { render, screen, act, waitFor, waitForElementToBeRemoved } =
 		await import('@testing-library/react');
 	const { userEvent } = await import('@testing-library/user-event');
 	const { QueryClient, QueryClientProvider } =
@@ -137,18 +120,6 @@ if (import.meta.vitest) {
 				) as HTMLInputElement;
 				expect(inputElement).toBeInTheDocument();
 				expect(inputElement.value).toBe('');
-				expect(mockFetchPageId).not.toHaveBeenCalled();
-			});
-
-			it('renders a hidden input field for pageId when title is empty', async () => {
-				await act(async () =>
-					renderWithQuery(<PageTitleInput wikiUrl={stubWikiUrl} />),
-				);
-				expect(screen.getByTestId('pageId-input')).toBeInTheDocument();
-				const hiddenInput = screen.getByTestId(
-					'pageId-input',
-				) as HTMLInputElement;
-				expect(hiddenInput.value).toBe('');
 				expect(mockFetchPageId).not.toHaveBeenCalled();
 			});
 		});
@@ -233,17 +204,21 @@ if (import.meta.vitest) {
 		});
 
 		describe('API Response Handling', () => {
-			it('renders the hidden input with the correct pageId when fetch is successful', async () => {
+			it('stops checking the title when the fetch succeeds', async () => {
 				mockFetchPageId.mockResolvedValue(123);
 				await act(async () =>
 					renderWithQuery(<PageTitleInput wikiUrl={stubWikiUrl} />),
 				);
 				await enterTitle('Test Title');
+
 				// Wait for the API call
 				await waitFor(() => expect(mockFetchPageId).toHaveBeenCalledTimes(1));
 				await waitFor(() =>
-					expect(screen.getByTestId('pageId-input')).toHaveValue('123'),
+					expect(
+						screen.queryByText('Checking title...'),
+					).not.toBeInTheDocument(),
 				);
+				expect(screen.queryByText('Page not found.')).not.toBeInTheDocument();
 			});
 
 			it('displays 404 error message without retry button', async () => {
@@ -268,10 +243,6 @@ if (import.meta.vitest) {
 					screen.queryByRole('button', { name: /try again/i }),
 				).not.toBeInTheDocument();
 
-				const hiddenInput = screen.getByTestId(
-					'pageId-input',
-				) as HTMLInputElement;
-				expect(hiddenInput.value).toBe('');
 				consoleErrorSpy.mockRestore();
 			});
 
@@ -322,10 +293,6 @@ if (import.meta.vitest) {
 				expect(retryButton).toBeInTheDocument();
 				expect(retryButton).toHaveAttribute('type', 'button');
 
-				const hiddenInput = screen.getByTestId(
-					'pageId-input',
-				) as HTMLInputElement;
-				expect(hiddenInput.value).toBe('');
 				consoleErrorSpy.mockRestore();
 			});
 
@@ -352,10 +319,6 @@ if (import.meta.vitest) {
 				const retryButton = screen.getByRole('button', { name: /try again/i });
 				expect(retryButton).toBeInTheDocument();
 
-				const hiddenInput = screen.getByTestId(
-					'pageId-input',
-				) as HTMLInputElement;
-				expect(hiddenInput.value).toBe('');
 				consoleErrorSpy.mockRestore();
 			});
 
@@ -399,9 +362,9 @@ if (import.meta.vitest) {
 				);
 
 				expect(mockFetchPageId).toHaveBeenCalledTimes(3);
-				await waitFor(() =>
-					expect(screen.getByTestId('pageId-input')).toHaveValue('456'),
-				);
+				expect(
+					screen.queryByRole('button', { name: /try again/i }),
+				).not.toBeInTheDocument();
 				consoleErrorSpy.mockRestore();
 			});
 
@@ -452,9 +415,9 @@ if (import.meta.vitest) {
 					{ timeout: 1000 },
 				);
 
-				await waitFor(() =>
-					expect(screen.getByTestId('pageId-input')).toHaveValue('789'),
-				);
+				expect(
+					screen.queryByText(/Error fetching page ID\./),
+				).not.toBeInTheDocument();
 				consoleErrorSpy.mockRestore();
 			});
 		});
@@ -509,28 +472,6 @@ if (import.meta.vitest) {
 				// Immediately after typing (before debounce completes), fetchPageId
 				// should NOT be called again because debouncedTitle is still "Test"
 				expect(mockFetchPageId).toHaveBeenCalledTimes(1);
-			});
-
-			it('clears the hidden pageId while a newer title is still debouncing', async () => {
-				const user = userEvent.setup();
-				mockFetchPageId.mockResolvedValue(123);
-
-				await act(async () =>
-					renderWithQuery(<PageTitleInput wikiUrl={stubWikiUrl} />),
-				);
-
-				const inputElement = screen.getByLabelText(/Wiki Article Title:/i);
-				await user.type(inputElement, 'Old Title');
-				await waitFor(() =>
-					expect(screen.getByTestId('pageId-input')).toHaveValue('123'),
-				);
-
-				// Replace the title without waiting for the debounce.
-				fireEvent.change(inputElement, { target: { value: 'New Title' } });
-
-				// The query data still belongs to "Old Title", so it must not be
-				// exposed as the page ID for "New Title".
-				expect(screen.getByTestId('pageId-input')).toHaveValue('');
 			});
 		});
 	});
