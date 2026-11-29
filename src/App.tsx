@@ -4,7 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { SearchForm } from './components/SearchForm';
 import { ResultView } from './components/ResultView';
-import { searchAction, initSearchState } from './actions/search';
+import {
+	searchAction,
+	initSearchState,
+	type ResolvePageId,
+} from './actions/search';
+import { pageIdQueryOptions } from './queries/pageId';
 import { type SearchState } from './state';
 
 const queryClient = new QueryClient({
@@ -16,11 +21,26 @@ const queryClient = new QueryClient({
 	},
 });
 
+// Resolve through the query cache so a submit reuses the lookup that
+// `PageTitleInput` already ran for the same wiki and title.
+const resolvePageId: ResolvePageId = async (wikiUrl, pageTitle) => {
+	const pageId = await queryClient.fetchQuery(
+		pageIdQueryOptions(wikiUrl, pageTitle),
+	);
+	if (pageId == null) {
+		throw new Error('Page ID not found');
+	}
+	return pageId;
+};
+
+const boundSearchAction = (prevState: SearchState, formData: FormData) =>
+	searchAction(prevState, formData, resolvePageId);
+
 function App() {
 	const [searchState, formAction, isPending] = useActionState<
 		SearchState,
 		FormData
-	>(searchAction, initSearchState);
+	>(boundSearchAction, initSearchState);
 
 	return (
 		<QueryClientProvider client={queryClient}>
