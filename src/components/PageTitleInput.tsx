@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useDebouncedValue } from '@tanstack/react-pacer';
-import { fetchPageId, isNotFoundError } from '../services/MediaWikiAPIs';
+import { isNotFoundError } from '../services/MediaWikiAPIs';
+import { pageIdQueryOptions } from '../queries/pageId';
 
 type Props = {
 	wikiUrl: URL;
@@ -17,13 +18,7 @@ export function PageTitleInput({ wikiUrl }: Props) {
 		isError,
 		error,
 		refetch,
-	} = useQuery({
-		queryKey: ['pageId', wikiUrl.href, debouncedTitle],
-		queryFn: ({ signal }) =>
-			debouncedTitle ? fetchPageId(wikiUrl, debouncedTitle, signal) : null,
-		// Don't retry 404s
-		retry: (failureCount, err) => !isNotFoundError(err) && failureCount < 1,
-	});
+	} = useQuery(pageIdQueryOptions(wikiUrl, debouncedTitle));
 
 	// The query is keyed by the debounced title, so its data still belongs to
 	// the previous title until the debounce fires. Hide it in that window: a
