@@ -52,4 +52,3 @@ User-visible behaviour is unchanged: one automatic retry for non-404 failures, n
 
 - [ADR-004: Migration to TanStack Query](004-tanstack-query-migration.md)
 - [TanStack Query: Suspense](https://tanstack.com/query/latest/docs/framework/react/guides/suspense)
-- Issue #161
