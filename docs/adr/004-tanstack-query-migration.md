@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded in part by [ADR-005](005-use-query-in-page-title-input.md) and [ADR-007](007-resolve-page-id-in-search-action.md)
+Superseded in part by [ADR-005](005-use-query-in-page-title-input.md) and [ADR-006](006-resolve-page-id-in-search-action.md)
 
 ## Context
 

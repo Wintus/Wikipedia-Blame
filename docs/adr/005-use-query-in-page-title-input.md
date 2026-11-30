@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded in part by [ADR-007](007-resolve-page-id-in-search-action.md): the query in `PageTitleInput` remains, but the hidden `pageId` input and submit-time resolution described here were replaced.
+Superseded in part by [ADR-006](006-resolve-page-id-in-search-action.md): the query in `PageTitleInput` remains, but the hidden `pageId` input and submit-time resolution described here were replaced.
 
 ## Context
 
@@ -52,4 +52,3 @@ User-visible behaviour is unchanged: one automatic retry for non-404 failures, n
 
 - [ADR-004: Migration to TanStack Query](004-tanstack-query-migration.md)
 - [TanStack Query: Suspense](https://tanstack.com/query/latest/docs/framework/react/guides/suspense)
-- Issue #161

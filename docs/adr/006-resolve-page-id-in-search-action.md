@@ -1,4 +1,4 @@
-# ADR-007: Resolve the page ID inside `searchAction`
+# ADR-006: Resolve the page ID inside `searchAction`
 
 ## Status
 

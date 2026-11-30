@@ -35,7 +35,7 @@ graph TD
 
 ## Page ID lookup (`searchAction`)
 
-`searchAction` resolves the submitted title through an injected `ResolvePageId`. `App` binds a resolver backed by `queryClient.fetchQuery` with the same options as the pre-submit lookup (`src/queries/pageId.ts`), so a submit reuses the cached page ID without another request; only a cold or stale entry triggers one lookup. Validation runs wiki URL → title → target text; only a valid query triggers the lookup. A 404 becomes a not-found error, any other failure becomes a generic lookup error, and a failed lookup never starts the revision stream (ADR-007).
+`searchAction` resolves the submitted title through an injected `ResolvePageId`. `App` binds a resolver backed by `queryClient.fetchQuery` with the same options as the pre-submit lookup (`src/queries/pageId.ts`), so a submit reuses the cached page ID without another request; only a cold or stale entry triggers one lookup. Validation runs wiki URL → title → target text; only a valid query triggers the lookup. A 404 becomes a not-found error, any other failure becomes a generic lookup error, and a failed lookup never starts the revision stream (ADR-006).
 
 ## Title feedback (`PageTitleInput`)
 
@@ -55,7 +55,7 @@ An async generator that pages through the Action API and yields `{ rev, text }` 
 
 ## Invariants
 
-- The page ID is resolved from the submitted title inside `searchAction`, so a title can never be paired with another title's ID (ADR-007).
+- The page ID is resolved from the submitted title inside `searchAction`, so a title can never be paired with another title's ID (ADR-006).
 - The search is linear and exits at the first match; sampling was removed on purpose (ADR-001).
 - Revisions stream through a JSON parser, so a long history is never held in memory at once.
 - Page IDs never change, so the shared query cache keeps them for one hour (ADR-004).
