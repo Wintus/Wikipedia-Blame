@@ -1,11 +1,12 @@
 import { WIKI_SITES } from '../wiki';
 
 type Props = {
-	selectedWiki: URL;
+	/** The wiki selected when the select mounts; the DOM owns the value after. */
+	defaultWiki: URL;
 	onChange: (wiki: URL) => void;
 };
 
-export function WikiSelector({ selectedWiki, onChange }: Props) {
+export function WikiSelector({ defaultWiki, onChange }: Props) {
 	const handleChange = (wikiUrl: string) => {
 		const wiki = WIKI_SITES.find((w) => w.url.href === wikiUrl);
 		if (wiki == null) {
@@ -20,8 +21,7 @@ export function WikiSelector({ selectedWiki, onChange }: Props) {
 			<select
 				id="wiki-url"
 				name="wikiUrl"
-				key={selectedWiki.href}
-				defaultValue={selectedWiki.href}
+				defaultValue={defaultWiki.href}
 				onChange={(e) => handleChange(e.target.value)}
 			>
 				{WIKI_SITES.map((wiki) => (
@@ -44,8 +44,8 @@ if (import.meta.vitest) {
 	const JAWP_URL = new URL('https://ja.wikipedia.org');
 
 	describe('WikiSelector', () => {
-		const renderComponent = (selectedWiki = ENWP_URL, onChange = vi.fn()) =>
-			render(<WikiSelector selectedWiki={selectedWiki} onChange={onChange} />);
+		const renderComponent = (defaultWiki = ENWP_URL, onChange = vi.fn()) =>
+			render(<WikiSelector defaultWiki={defaultWiki} onChange={onChange} />);
 
 		it('renders the component with correct label', () => {
 			renderComponent();
@@ -81,6 +81,22 @@ if (import.meta.vitest) {
 				screen.getByLabelText<HTMLSelectElement>('Wiki Site:');
 			await user.selectOptions(selectElement, JAWP_URL.href);
 			expect(mockOnChange).toHaveBeenCalledWith(JAWP_URL);
+		});
+
+		it('does not remount or reseed the select when defaultWiki changes', async () => {
+			const user = userEvent.setup();
+			const { rerender } = renderComponent(ENWP_URL);
+			const selectBefore =
+				screen.getByLabelText<HTMLSelectElement>('Wiki Site:');
+
+			await user.selectOptions(selectBefore, JAWP_URL.href);
+			rerender(<WikiSelector defaultWiki={JAWP_URL} onChange={vi.fn()} />);
+
+			// `defaultWiki` is initial-only: the same node keeps the DOM value.
+			const selectAfter =
+				screen.getByLabelText<HTMLSelectElement>('Wiki Site:');
+			expect(selectAfter).toBe(selectBefore);
+			expect(selectAfter.value).toBe(JAWP_URL.href);
 		});
 
 		it('renders options with correct text and values', () => {
