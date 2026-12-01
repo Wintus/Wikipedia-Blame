@@ -2,6 +2,16 @@
 
 Cross-module implementation contracts that are too detailed for `docs/architecture-overview.md` but shared by more than one module. Decisions and their rationale live in `docs/adr/`; local mechanics live next to the code they describe.
 
+## Form submission (`SearchForm`)
+
+`SearchForm` submits through `<form onSubmit>` only; it passes no `action` prop. The handler calls `preventDefault()`, builds `new FormData(e.currentTarget)`, and dispatches the action inside `startTransition`. This is the contract in [ADR-007](adr/007-dom-owned-form-state.md); the points below are the ones a change is most likely to break.
+
+- The reset is skipped because the submit was prevented, not because of the transition. React's form-action plugin runs after `onSubmit`, sees `defaultPrevented`, and calls `startHostTransition` with a `null` action; `requestFormReset` is wired only to the non-null branch.
+- The transition is still required: `useActionState` sets `isPending` only for a dispatch inside a transition. Dropping `startTransition` keeps the reset fix but loses the pending UI.
+- The handler depends on `onSubmit` running before the form-action listener (plugin order: `SimpleEventPlugin` before `FormActionEventPlugin`). If that inverted, the action would dispatch twice and the form would reset again; the tests assert a single call.
+- Form values are DOM-owned. `WikiSelector` takes `defaultWiki` and the order fieldset takes `state.order` as initial values only; neither is remounted or reseeded by a state change. `SearchForm`'s `wikiUrl` state is the one mirror, and it exists only to key `PageTitleInput`'s query. It is written on pick, not on render.
+- `useFormStatus` is out of contract. Nothing reads it, and the manual path does not keep it pending for the action's duration.
+
 ## Page ID resolution (`searchAction`)
 
 `searchAction` takes a required `ResolvePageId = (wikiUrl, pageTitle) => Promise<number>`. `App` injects one backed by `queryClient.fetchQuery(pageIdQueryOptions(...))`, using the same options and therefore the same cache entry as the pre-submit lookup in `PageTitleInput` (`src/queries/pageId.ts`). When that lookup already succeeded and the entry is fresh (one-hour `staleTime`), the submit-time call returns the cached ID without another request; a cold or stale entry costs exactly one lookup before the revision stream starts.
