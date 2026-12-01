@@ -25,7 +25,7 @@ export function SearchForm({ formAction, isPending, state }: Props) {
 
 	return (
 		<form className="search-form" name="searchForm" onSubmit={handleSubmit}>
-			<WikiSelector selectedWiki={wikiUrl} onChange={setWikiUrl} />
+			<WikiSelector defaultWiki={wikiUrl} onChange={setWikiUrl} />
 
 			<PageTitleInput wikiUrl={wikiUrl} />
 
@@ -282,21 +282,25 @@ if (import.meta.vitest) {
 			expect(screen.getByLabelText(/Wiki Site:/i)).toBeInTheDocument();
 		});
 
-		it('the selected option remains selected after form submission', async () => {
+		it('keeps the same select node and the picked value across a wiki change and a submit', async () => {
 			const { fireEvent } = await import('@testing-library/react');
 			const user = userEvent.setup();
 			await act(async () => renderWithQuery(<SearchForm {...defaultProps} />));
-			const wikiSelector =
+			const wikiSelectorBefore =
 				await screen.findByLabelText<HTMLSelectElement>(/Wiki Site:/i);
 
 			await act(async () => {
 				// use fireEvent due to waring of act unsupported
-				fireEvent.change(wikiSelector, {
+				fireEvent.change(wikiSelectorBefore, {
 					target: { value: 'https://ja.wikipedia.org/' },
 				});
 			});
 
-			expect(wikiSelector.value).toBe('https://ja.wikipedia.org/');
+			// The pick must not remount the select: same node, new value.
+			const wikiSelectorAfterChange =
+				screen.getByLabelText<HTMLSelectElement>(/Wiki Site:/i);
+			expect(wikiSelectorAfterChange).toBe(wikiSelectorBefore);
+			expect(wikiSelectorAfterChange.value).toBe('https://ja.wikipedia.org/');
 
 			// The page title is required, so fill it before submitting
 			await user.type(
@@ -310,7 +314,97 @@ if (import.meta.vitest) {
 			await user.click(button);
 
 			expect(mockFormAction).toHaveBeenCalledTimes(1);
-			expect(wikiSelector.value).toBe('https://ja.wikipedia.org/');
+
+			// Re-query: a stale reference would pass even if the select remounted.
+			const wikiSelectorAfterSubmit =
+				screen.getByLabelText<HTMLSelectElement>(/Wiki Site:/i);
+			expect(wikiSelectorAfterSubmit).toBe(wikiSelectorBefore);
+			expect(wikiSelectorAfterSubmit.value).toBe('https://ja.wikipedia.org/');
+		});
+
+		it('keeps the transition, the pending UI, and the form values with a real action state', async () => {
+			const { useActionState } = await import('react');
+			const { fireEvent } = await import('@testing-library/react');
+			const user = userEvent.setup();
+
+			let resolveAction: ((state: QueryState) => void) | undefined;
+			const actionPromise = new Promise<QueryState>((resolve) => {
+				resolveAction = resolve;
+			});
+			const action = vi.fn<
+				(prev: QueryState, formData: FormData) => Promise<QueryState>
+			>(() => actionPromise);
+
+			function Harness() {
+				const [state, formAction, isPending] = useActionState<
+					QueryState,
+					FormData
+				>(action, defaultQueryState);
+				return (
+					<SearchForm
+						formAction={formAction}
+						isPending={isPending}
+						state={state}
+					/>
+				);
+			}
+
+			await act(async () => renderWithQuery(<Harness />));
+
+			const wikiSelector =
+				screen.getByLabelText<HTMLSelectElement>(/Wiki Site:/i);
+			await act(async () => {
+				fireEvent.change(wikiSelector, {
+					target: { value: 'https://ja.wikipedia.org/' },
+				});
+			});
+			await user.type(
+				screen.getByLabelText(/Wiki Article Title:/i),
+				'Albert Einstein',
+			);
+
+			await user.click(
+				screen.getByRole('button', { name: /Find An Occurrence/i }),
+			);
+
+			// The action runs once, with the picked wiki.
+			expect(action).toHaveBeenCalledTimes(1);
+			expect(action.mock.calls[0]?.[1].get('wikiUrl')).toBe(
+				'https://ja.wikipedia.org/',
+			);
+
+			// Pending UI: the button disables and shows the pending label.
+			const pendingButton = screen.getByRole('button');
+			expect(pendingButton).toHaveTextContent('Searching...');
+			expect(pendingButton).toBeDisabled();
+
+			// The pending render keeps the form, the node, and the values.
+			const selectWhilePending =
+				screen.getByLabelText<HTMLSelectElement>(/Wiki Site:/i);
+			expect(selectWhilePending).toBe(wikiSelector);
+			expect(selectWhilePending.value).toBe('https://ja.wikipedia.org/');
+
+			await act(async () => {
+				resolveAction?.({
+					wikiUrl: new URL('https://ja.wikipedia.org'),
+					pageTitle: 'Albert Einstein',
+					targetText: 'Initial Text',
+					order: 'asc',
+				});
+			});
+
+			// No form reset after the action: the select keeps the picked value.
+			const selectAfterAction =
+				screen.getByLabelText<HTMLSelectElement>(/Wiki Site:/i);
+			expect(selectAfterAction).toBe(wikiSelector);
+			expect(selectAfterAction.value).toBe('https://ja.wikipedia.org/');
+			expect(
+				(screen.getByLabelText(/Wiki Article Title:/i) as HTMLInputElement)
+					.value,
+			).toBe('Albert Einstein');
+			expect(screen.getByRole('button')).toHaveTextContent(
+				'Find An Occurrence',
+			);
 		});
 
 		it('preserves the typed page title when wiki site changes', async () => {
