@@ -65,7 +65,7 @@ export function SearchForm({ formAction, isPending, state }: Props) {
 					/>
 				</div>
 
-				<fieldset className="form-group" key={state.order}>
+				<fieldset className="form-group">
 					<legend>Search Order:</legend>
 					<label>
 						<input
@@ -536,7 +536,8 @@ if (import.meta.vitest) {
 			).toBeInTheDocument();
 		});
 
-		it('sets radio defaultChecked from state and updates on rerender', async () => {
+		it('seeds the order from state and keeps the user choice when state changes', async () => {
+			const user = userEvent.setup();
 			const queryStateAsc = {
 				...defaultProps.state,
 				order: 'asc' as const,
@@ -550,31 +551,31 @@ if (import.meta.vitest) {
 			const radioAsc = screen.getByLabelText(
 				/Ascending \(Older First\)/i,
 			) as HTMLInputElement;
-			expect(radioAsc.defaultChecked).toBe(true);
+			expect(radioAsc.checked).toBe(true);
 			const radioDesc = screen.getByLabelText(
 				/Descending \(Newer First\)/i,
 			) as HTMLInputElement;
-			expect(radioDesc.defaultChecked).toBe(false);
+			expect(radioDesc.checked).toBe(false);
 
-			const queryStateDesc = {
-				...defaultProps.state,
-				order: 'desc' as const,
-			};
+			await user.click(radioDesc);
+			expect(radioDesc.checked).toBe(true);
+
+			/*
+			 * Like the textarea, the order is seeded once: a later state value
+			 * neither remounts the fieldset nor overwrites the user's choice.
+			 */
 			await act(async () =>
 				rerender(
 					<QueryClientProvider client={queryClient}>
-						<SearchForm {...defaultProps} state={queryStateDesc} />
+						<SearchForm {...defaultProps} state={queryStateAsc} />
 					</QueryClientProvider>,
 				),
 			);
-			const radioAsc2 = screen.getByLabelText(
-				/Ascending \(Older First\)/i,
-			) as HTMLInputElement;
-			expect(radioAsc2.defaultChecked).toBe(false);
 			const radioDesc2 = screen.getByLabelText(
 				/Descending \(Newer First\)/i,
 			) as HTMLInputElement;
-			expect(radioDesc2.defaultChecked).toBe(true);
+			expect(radioDesc2).toBe(radioDesc);
+			expect(radioDesc2.checked).toBe(true);
 		});
 
 		it('submits form with correct FormData including order', async () => {
