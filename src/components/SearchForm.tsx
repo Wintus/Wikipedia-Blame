@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { startTransition, useState, type SubmitEvent } from 'react';
 import { type QueryState } from '../state';
 import { WikiSelector } from './WikiSelector';
 import { PageTitleInput } from './PageTitleInput';
@@ -12,8 +12,19 @@ type Props = {
 export function SearchForm({ formAction, isPending, state }: Props) {
 	const [wikiUrl, setWikiUrl] = useState(state.wikiUrl);
 
+	/*
+	 * Dispatch manually: a function `action` would reset the form, and
+	 * `startTransition` keeps `isPending` (and the pending UI) on.
+	 * See docs/adr/007-dom-owned-form-state.md.
+	 */
+	const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
+		e.preventDefault();
+		const formData = new FormData(e.currentTarget);
+		startTransition(() => formAction(formData));
+	};
+
 	return (
-		<form action={formAction} className="search-form" name="searchForm">
+		<form className="search-form" name="searchForm" onSubmit={handleSubmit}>
 			<WikiSelector selectedWiki={wikiUrl} onChange={setWikiUrl} />
 
 			<PageTitleInput wikiUrl={wikiUrl} />
