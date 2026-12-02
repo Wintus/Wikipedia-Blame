@@ -23,3 +23,22 @@ updates:
       semver-major-days: 3
       semver-minor-days: 2
       semver-patch-days: 1
+
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    labels:
+      - 'dependencies'
+    groups:
+      dependencies:
+        patterns:
+          - '*'
+        update-types:
+          - minor
+          - patch
+    cooldown:
+      default-days: 4
+      semver-major-days: 3
+      semver-minor-days: 2
+      semver-patch-days: 1
