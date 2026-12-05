@@ -71,17 +71,21 @@ if (import.meta.vitest) {
 		yield* items;
 	}
 
-	describe('findMap', () => {
-		it('returns the first matching revision', async () => {
+	describe('scan', () => {
+		it('returns the first match and the revision that produced it', async () => {
 			const revisions = [
 				{ rev: 1, text: 'Some text' },
 				{ rev: 2, text: 'Contains the target' },
 			];
-			const result = await findMap(
+			const result = await scan(
 				(item) => (item.text.includes('target') ? item.rev : null),
 				from(revisions),
 			);
-			expect(result).toBe(2);
+			expect(result).toEqual({
+				type: 'found',
+				value: 2,
+				last: revisions[1],
+			});
 		});
 	});
 }

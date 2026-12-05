@@ -1,5 +1,5 @@
 import { fetchAllRevisions, isNotFoundError } from '../services/MediaWikiAPIs';
-import { findMap } from '../lib/async-generator';
+import { scan } from '../lib/async-generator';
 import { type SearchOutcomeState, type SearchState } from '../state';
 import { WIKI_SITES } from '../wiki';
 
@@ -106,10 +106,14 @@ export async function searchAction(
 		const revisions = fetchAllRevisions(wikiUrl, pageId, options);
 
 		// Find occurrence of target text
-		const foundRevisionId = await findMap(
+		const result = await scan(
 			(item) => (item.text.includes(targetText) ? item.rev : null),
 			revisions,
 		);
+		if (result.type === 'error') {
+			throw result.error;
+		}
+		const foundRevisionId = result.type === 'found' ? result.value : null;
 
 		return foundRevisionId == null
 			? { ...resolvedQuery, status: 'not-found' }

@@ -2,40 +2,44 @@ type NonNullish = NonNullable<unknown>;
 
 export type PartialMapper<S, T extends NonNullish> = (item: S) => T | null;
 
+/** What a scan found, where it stopped, or which error stopped it. */
+export type ScanResult<S, T extends NonNullish> =
+	| { type: 'found'; value: T; last: S }
+	| { type: 'end'; last: S | null }
+	| { type: 'error'; error: unknown; last: S | null };
+
 /**
- * Finds the first item for which the mapper returns a non-null value.
+ * Scans items until the mapper returns a non-null value.
+ *
+ * The result carries the last item the generator yielded, so a caller can
+ * resume from that point after a match or a failure. A thrown error is
+ * returned as data rather than propagated.
  *
  * @template S - The type of the items in the input generator.
  * @template T - The non-nullish type returned by the mapper if an item matches.
  * @param mapper - A function that takes an item of type S and returns a value of type T or null if the item does not match.
- * @param items - An asynchronous generator that provides items of type S to search through.
- * @returns A promise that resolves to the first mapped value of type T, or null if no item matches.
+ * @param items - An asynchronous generator that provides items of type S to scan.
+ * @returns A promise that resolves to a {@link ScanResult}.
  */
-export const findMap = async <S, T extends NonNullish>(
+export const scan = async <S, T extends NonNullish>(
 	mapper: PartialMapper<S, T>,
 	items: AsyncGenerator<S, unknown, unknown>,
-): Promise<T | null> => find(map(mapper, items));
+): Promise<ScanResult<S, T>> => {
+	let last: S | null = null;
 
-const find = async <T extends NonNullish>(
-	items: AsyncGenerator<T | null, unknown, unknown>,
-): Promise<T | null> => {
-	for await (const item of items) {
-		if (item != null) {
-			return item;
+	try {
+		for await (const item of items) {
+			last = item;
+			const value = mapper(item);
+			if (value != null) {
+				return { type: 'found', value, last };
+			}
 		}
+		return { type: 'end', last };
+	} catch (error) {
+		return { type: 'error', error, last };
 	}
-	// if no item is found, return null
-	return null;
 };
-
-async function* map<T, U>(
-	mapper: (item: T) => U,
-	items: AsyncGenerator<T, unknown, unknown>,
-): AsyncGenerator<U, void, unknown> {
-	for await (const item of items) {
-		yield mapper(item);
-	}
-}
 
 // MARK: in-source tests
 if (import.meta.vitest) {
@@ -54,47 +58,103 @@ if (import.meta.vitest) {
 		yield* items;
 	}
 
-	describe('findMap', () => {
-		it('returns null for empty items', async () => {
-			// Arrange
-			const result = await findMap(
+	async function* createFailingAsyncGenerator<T>(
+		items: ReadonlyArray<T>,
+		error: unknown,
+	): AsyncGenerator<T> {
+		yield* items;
+		throw error;
+	}
+
+	describe('scan', () => {
+		it('returns the first mapped value and the item that produced it', async () => {
+			const items = [
+				{ rev: 12345, text: 'Some text' },
+				{ rev: 67890, text: 'Contains test text' },
+				{ rev: 54321, text: 'More text' },
+			];
+
+			const result = await scan(
+				createTextDetector('test'),
+				createAsyncGenerator(items),
+			);
+
+			expect(result).toEqual({
+				type: 'found',
+				value: 67890,
+				last: items[1],
+			});
+		});
+
+		it('stops at the first match without consuming the rest', async () => {
+			let yielded = 0;
+			async function* items() {
+				for (const item of [
+					{ rev: 1, text: 'Some text' },
+					{ rev: 2, text: 'Contains test text' },
+					{ rev: 3, text: 'More text' },
+				]) {
+					yielded += 1;
+					yield item;
+				}
+			}
+
+			await scan(createTextDetector('test'), items());
+
+			expect(yielded).toBe(2);
+		});
+
+		it('returns the last item when no item matches', async () => {
+			const items = [
+				{ rev: 12345, text: 'Some text' },
+				{ rev: 67890, text: 'Another text' },
+			];
+
+			const result = await scan(
+				createTextDetector('test'),
+				createAsyncGenerator(items),
+			);
+
+			expect(result).toEqual({ type: 'end', last: items[1] });
+		});
+
+		it('returns a null last item for an empty generator', async () => {
+			const result = await scan(
 				createTextDetector('test'),
 				createAsyncGenerator([]),
 			);
-			// Assert
-			expect(result).toBeNull();
+
+			expect(result).toEqual({ type: 'end', last: null });
 		});
 
-		it('searches full list when item contains target text', async () => {
-			// Arrange
+		it('returns the error and the last yielded item', async () => {
 			const items = [
 				{ rev: 12345, text: 'Some text' },
 				{ rev: 67890, text: 'Another text' },
-				{ rev: 54321, text: 'Contains test text' },
 			];
-			// Act
-			const result = await findMap(
+			const failure = new Error('Network error');
+
+			const result = await scan(
 				createTextDetector('test'),
-				createAsyncGenerator(items),
+				createFailingAsyncGenerator(items, failure),
 			);
-			// Assert
-			expect(result).toBe(54321);
+
+			expect(result).toEqual({
+				type: 'error',
+				error: failure,
+				last: items[1],
+			});
 		});
 
-		it('returns null when no item contains target text', async () => {
-			// Arrange
-			const items = [
-				{ rev: 12345, text: 'Some text' },
-				{ rev: 67890, text: 'Another text' },
-				{ rev: 54321, text: 'More text' },
-			];
-			// Act
-			const result = await findMap(
+		it('returns a null last item when the generator fails before yielding', async () => {
+			const failure = new Error('Network error');
+
+			const result = await scan(
 				createTextDetector('test'),
-				createAsyncGenerator(items),
+				createFailingAsyncGenerator([], failure),
 			);
-			// Assert
-			expect(result).toBeNull();
+
+			expect(result).toEqual({ type: 'error', error: failure, last: null });
 		});
 	});
 }
