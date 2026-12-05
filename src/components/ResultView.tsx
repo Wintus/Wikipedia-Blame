@@ -96,6 +96,12 @@ function ResultContent({ state, isPending }: Props) {
 				</div>
 			);
 		}
+		case 'exhausted':
+			return (
+				<div className="result-view not-found">
+					No more occurrences in the searched range.
+				</div>
+			);
 		default:
 			return assertNever(state);
 	}
@@ -179,6 +185,17 @@ if (import.meta.vitest) {
 			render(<ResultView state={notFoundState} />);
 
 			expect(screen.getByText(/text not found/i)).toBeTruthy();
+		});
+
+		it('displays the exhausted state', () => {
+			const exhaustedState = createState({
+				status: 'exhausted',
+				matches: [12345],
+				cursor: 12345,
+			});
+			render(<ResultView state={exhaustedState} />);
+
+			expect(screen.getByText(/no more occurrences/i)).toBeTruthy();
 		});
 
 		it('displays successful result with full details', () => {

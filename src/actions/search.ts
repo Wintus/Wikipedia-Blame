@@ -1,6 +1,12 @@
 import { fetchAllRevisions, isNotFoundError } from '../services/MediaWikiAPIs';
 import { scan } from '../lib/async-generator';
-import { type SearchOutcomeState, type SearchState } from '../state';
+import {
+	hasProgress,
+	type MatchHistory,
+	type QueryState,
+	type SearchOutcomeState,
+	type SearchState,
+} from '../state';
 import { WIKI_SITES } from '../wiki';
 
 /** Resolves a wiki article title to its page ID. */
@@ -19,18 +25,35 @@ const parseRevId = (value: string | undefined): number | undefined => {
 };
 
 /**
- * Resolves the submitted title to a page ID and searches the article's
- * revisions for the first one whose text contains the target text.
+ * Reads each part that decides whether two searches hit the same revisions.
  *
- * `resolvePageId` is required so the caller decides how the lookup is
- * performed and cached.
+ * The mapped type is the point: adding a `QueryState` field fails to compile
+ * until it is listed here, so the continuation check cannot silently ignore it.
  */
-export async function searchAction(
-	prevState: SearchState,
+const queryProjection: {
+	readonly [K in keyof QueryState]: (query: QueryState) => unknown;
+} = {
+	wikiUrl: (query) => query.wikiUrl.href,
+	pageTitle: (query) => query.pageTitle,
+	targetText: (query) => query.targetText,
+	order: (query) => query.order,
+	startRevId: (query) => query.startRevId,
+	endRevId: (query) => query.endRevId,
+};
+
+/** Whether two queries describe the same search. */
+export const sameQuery = (a: QueryState, b: QueryState): boolean =>
+	Object.values(queryProjection).every((project) => project(a) === project(b));
+
+/**
+ * Builds a query from the submitted form, falling back to the previous query
+ * for a field the form omitted. `App` and `searchAction` share this, so the
+ * client and the action cannot disagree about whether the query changed.
+ */
+export const parseQuery = (
 	formData: FormData,
-	resolvePageId: ResolvePageId,
-): Promise<SearchOutcomeState> {
-	// Parse form data
+	prevQuery: QueryState,
+): { query: QueryState; submittedWikiUrl: URL | null } => {
 	const wikiUrlStr = formData.get('wikiUrl')?.toString();
 	const pageTitle = formData.get('pageTitle')?.toString().trim() ?? '';
 	const targetText = formData.get('targetText')?.toString() ?? '';
@@ -40,10 +63,10 @@ export async function searchAction(
 
 	const submittedWikiUrl =
 		wikiUrlStr && URL.canParse(wikiUrlStr) ? new URL(wikiUrlStr) : null;
-	const wikiUrl = submittedWikiUrl ?? prevState.wikiUrl;
+	const wikiUrl = submittedWikiUrl ?? prevQuery.wikiUrl;
 	const order =
-		orderStr === 'asc' || orderStr === 'desc' ? orderStr : prevState.order;
-	const query = {
+		orderStr === 'asc' || orderStr === 'desc' ? orderStr : prevQuery.order;
+	const query: QueryState = {
 		wikiUrl,
 		pageTitle,
 		targetText,
@@ -51,6 +74,40 @@ export async function searchAction(
 		...(startRevId != null ? { startRevId } : {}),
 		...(endRevId != null ? { endRevId } : {}),
 	};
+	return { query, submittedWikiUrl };
+};
+
+/** The part of a previous outcome that a continuation reuses. */
+type Continuation = {
+	matches: MatchHistory;
+	cursor: number;
+	pageId: number;
+};
+
+/** Appends a match to the accumulated list, keeping the newest match last. */
+const appendMatch = (
+	matches: readonly number[],
+	match: number,
+): MatchHistory => [...matches, match] as const;
+
+/**
+ * Resolves the submitted title to a page ID and searches the article's
+ * revisions for the first one whose text contains the target text.
+ *
+ * A submission that marks itself as a continuation resumes from the previous
+ * outcome's cursor instead of starting over, provided the query is unchanged.
+ * `resolvePageId` is required so the caller decides how the lookup is
+ * performed and cached.
+ */
+export async function searchAction(
+	prevState: SearchState,
+	formData: FormData,
+	resolvePageId: ResolvePageId,
+): Promise<SearchOutcomeState> {
+	const rawWikiUrl = formData.get('wikiUrl')?.toString();
+	const { query, submittedWikiUrl } = parseQuery(formData, prevState);
+	// Only `Next` and `Resume` mark the submission; anything else starts fresh.
+	const wantsContinuation = formData.get('intent')?.toString() === 'continue';
 
 	// Validate inputs
 	if (submittedWikiUrl == null) {
@@ -58,11 +115,11 @@ export async function searchAction(
 			...query,
 			pageId: null,
 			status: 'error',
-			message: `Invalid wiki site selected: ${wikiUrlStr}`,
+			message: `Invalid wiki site selected: ${rawWikiUrl}`,
 		};
 	}
 
-	if (!pageTitle) {
+	if (!query.pageTitle) {
 		return {
 			...query,
 			pageId: null,
@@ -71,7 +128,7 @@ export async function searchAction(
 		};
 	}
 
-	if (!targetText) {
+	if (!query.targetText) {
 		return {
 			...query,
 			pageId: null,
@@ -80,41 +137,75 @@ export async function searchAction(
 		};
 	}
 
-	let pageId: number;
-	try {
-		pageId = await resolvePageId(wikiUrl, pageTitle);
-	} catch (error) {
-		console.error('Page ID lookup failed:', error);
-		return {
-			...query,
-			pageId: null,
-			status: 'error',
-			message: isNotFoundError(error)
-				? 'Page not found.'
-				: 'Error fetching page ID.',
+	/*
+	 * A continuation is accepted only when the submission asks for one, the
+	 * previous outcome is resumable, the page ID is known, and the whole query
+	 * is unchanged. The cursor comes from the outcome, never from the form.
+	 * Anything else is a fresh search.
+	 */
+	let continuation: Continuation | null = null;
+	if (
+		wantsContinuation &&
+		prevState.pageId != null &&
+		hasProgress(prevState) &&
+		sameQuery(prevState, query)
+	) {
+		continuation = {
+			matches: prevState.matches,
+			cursor: prevState.cursor,
+			pageId: prevState.pageId,
 		};
+	}
+
+	let pageId: number;
+	if (continuation != null) {
+		pageId = continuation.pageId;
+	} else {
+		try {
+			pageId = await resolvePageId(query.wikiUrl, query.pageTitle);
+		} catch (error) {
+			console.error('Page ID lookup failed:', error);
+			return {
+				...query,
+				pageId: null,
+				status: 'error',
+				message: isNotFoundError(error)
+					? 'Page not found.'
+					: 'Error fetching page ID.',
+			};
+		}
 	}
 
 	const resolvedQuery = { ...query, pageId };
 
-	// build options for fetching revisions
+	// A continuation resumes at the cursor; a fresh search uses the submitted start.
+	const effectiveStartRevId = continuation?.cursor ?? query.startRevId;
 	const options: {
 		order: 'asc' | 'desc';
 		startRevId?: number;
 		endRevId?: number;
 	} = {
-		order,
-		...(startRevId != null ? { startRevId } : {}),
-		...(endRevId != null ? { endRevId } : {}),
+		order: query.order,
+		...(effectiveStartRevId != null ? { startRevId: effectiveStartRevId } : {}),
+		...(query.endRevId != null ? { endRevId: query.endRevId } : {}),
 	};
 
 	try {
 		// Fetch all revisions
-		const revisions = fetchAllRevisions(wikiUrl, pageId, options);
+		const revisions = fetchAllRevisions(query.wikiUrl, pageId, options);
 
-		// Find the first occurrence of the target text
+		/*
+		 * Skip the cursor revision and any revision already in matches. The
+		 * predicate stays a named closure so it can be replaced later.
+		 */
+		const containsTarget = (text: string) => text.includes(query.targetText);
+		const knownMatches = new Set(continuation?.matches ?? []);
+		const isKnown = (rev: number) =>
+			rev === continuation?.cursor || knownMatches.has(rev);
+
 		const result = await scan(
-			(item) => (item.text.includes(targetText) ? item.rev : null),
+			(item) =>
+				isKnown(item.rev) || !containsTarget(item.text) ? null : item.rev,
 			revisions,
 		);
 
@@ -123,11 +214,22 @@ export async function searchAction(
 				return {
 					...resolvedQuery,
 					status: 'found',
-					matches: [result.value] as const,
+					matches: appendMatch(
+						continuation?.matches ?? [],
+						result.value,
+					),
 					cursor: result.last.rev,
 				};
 			case 'end':
-				return { ...resolvedQuery, status: 'not-found' };
+				if (continuation == null) {
+					return { ...resolvedQuery, status: 'not-found' };
+				}
+				return {
+					...resolvedQuery,
+					status: 'exhausted',
+					matches: continuation.matches,
+					cursor: result.last?.rev ?? continuation.cursor,
+				};
 			case 'error':
 				throw result.error;
 		}
@@ -191,6 +293,12 @@ if (import.meta.vitest) {
 			targetText: 'Test Text',
 			order: 'asc',
 		} as const;
+		const foundPrevState = {
+			...submittedQuery,
+			status: 'found',
+			matches: [2] as const,
+			cursor: 2,
+		} as const satisfies SearchState;
 		const resolvePageId = vi.fn<ResolvePageId>();
 
 		beforeEach(() => {
@@ -675,6 +783,289 @@ if (import.meta.vitest) {
 				matches: [2],
 				cursor: 2,
 			});
+		});
+
+		it('continues from the cursor and reuses the page ID', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 2, text: 'Contains Test Text' },
+					{ rev: 3, text: 'More text' },
+					{ rev: 4, text: 'Contains Test Text again' },
+				]),
+			);
+
+			const result = await searchAction(
+				foundPrevState,
+				createFormData({ intent: 'continue' }),
+				resolvePageId,
+			);
+
+			expect(resolvePageId).not.toHaveBeenCalled();
+			expect(vi.mocked(fetchAllRevisions)).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				123,
+				{ order: 'asc', startRevId: 2 },
+			);
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'found',
+				matches: [2, 4],
+				cursor: 4,
+			});
+		});
+
+		it('treats a submission without a continue intent as a fresh search', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 1, text: 'Some text' },
+					{ rev: 2, text: 'Contains Test Text' },
+				]),
+			);
+
+			const result = await searchAction(
+				foundPrevState,
+				createFormData(),
+				resolvePageId,
+			);
+
+			expect(resolvePageId).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				'Test Page',
+			);
+			expect(vi.mocked(fetchAllRevisions)).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				123,
+				{ order: 'asc' },
+			);
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'found',
+				matches: [2],
+				cursor: 2,
+			});
+		});
+
+		it('treats a resumable outcome without a page ID as a fresh search', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 1, text: 'Some text' },
+					{ rev: 2, text: 'Contains Test Text' },
+				]),
+			);
+			const previous = {
+				...foundPrevState,
+				pageId: null,
+			} as const satisfies SearchState;
+
+			const result = await searchAction(
+				previous,
+				createFormData({ intent: 'continue' }),
+				resolvePageId,
+			);
+
+			expect(resolvePageId).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				'Test Page',
+			);
+			expect(vi.mocked(fetchAllRevisions)).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				123,
+				{ order: 'asc' },
+			);
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'found',
+				matches: [2],
+				cursor: 2,
+			});
+		});
+
+		it('treats an edited query as a fresh search', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 1, text: 'Other Text here' },
+					{ rev: 2, text: 'Contains Test Text' },
+				]),
+			);
+
+			const result = await searchAction(
+				foundPrevState,
+				createFormData({ intent: 'continue', targetText: 'Other Text' }),
+				resolvePageId,
+			);
+
+			expect(resolvePageId).toHaveBeenCalled();
+			expect(vi.mocked(fetchAllRevisions)).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				123,
+				{ order: 'asc' },
+			);
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				targetText: 'Other Text',
+				status: 'found',
+				matches: [1],
+				cursor: 1,
+			});
+		});
+
+		it('ignores a continue request when the previous outcome is not resumable', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 1, text: 'Some text' },
+					{ rev: 2, text: 'Contains Test Text' },
+				]),
+			);
+			const previous = {
+				...submittedQuery,
+				status: 'not-found',
+			} as const satisfies SearchState;
+
+			const result = await searchAction(
+				previous,
+				createFormData({ intent: 'continue' }),
+				resolvePageId,
+			);
+
+			expect(resolvePageId).toHaveBeenCalled();
+			expect(vi.mocked(fetchAllRevisions)).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				123,
+				{ order: 'asc' },
+			);
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'found',
+				matches: [2],
+				cursor: 2,
+			});
+		});
+
+		it('reports exhausted when a continuation finds no new match', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 2, text: 'Contains Test Text' },
+					{ rev: 3, text: 'More text' },
+				]),
+			);
+
+			const result = await searchAction(
+				foundPrevState,
+				createFormData({ intent: 'continue' }),
+				resolvePageId,
+			);
+
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'exhausted',
+				matches: [2],
+				cursor: 3,
+			});
+		});
+
+		it('keeps the previous cursor when a continuation yields nothing', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator<{ rev: number; text: string }>([]),
+			);
+
+			const result = await searchAction(
+				foundPrevState,
+				createFormData({ intent: 'continue' }),
+				resolvePageId,
+			);
+
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'exhausted',
+				matches: [2],
+				cursor: 2,
+			});
+		});
+
+		it('keeps the end boundary and skips revisions already in matches', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 4, text: 'Contains Test Text' },
+					{ rev: 2, text: 'Contains Test Text' },
+					{ rev: 6, text: 'Contains Test Text again' },
+				]),
+			);
+			const previous = {
+				...foundPrevState,
+				matches: [2, 4] as const,
+				cursor: 4,
+				endRevId: 999,
+			};
+
+			const result = await searchAction(
+				previous,
+				createFormData({ intent: 'continue', endRevId: '999' }),
+				resolvePageId,
+			);
+
+			expect(vi.mocked(fetchAllRevisions)).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				123,
+				{ order: 'asc', startRevId: 4, endRevId: 999 },
+			);
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				endRevId: 999,
+				status: 'found',
+				matches: [2, 4, 6],
+				cursor: 6,
+			});
+		});
+	});
+
+	describe('sameQuery', () => {
+		const query = {
+			wikiUrl: new URL('https://en.wikipedia.org'),
+			pageTitle: 'Test Page',
+			targetText: 'Test Text',
+			order: 'asc',
+		} as const satisfies QueryState;
+
+		it('ignores how the wiki URL is spelled', () => {
+			expect(
+				sameQuery(query, {
+					...query,
+					wikiUrl: new URL('https://en.wikipedia.org/'),
+				}),
+			).toBe(true);
+		});
+
+		it('reports a changed field', () => {
+			expect(sameQuery(query, { ...query, targetText: 'Other Text' })).toBe(
+				false,
+			);
+		});
+	});
+
+	describe('parseQuery', () => {
+		const previous = {
+			wikiUrl: new URL('https://en.wikipedia.org'),
+			pageTitle: 'Previous Page',
+			targetText: 'Previous Text',
+			order: 'desc',
+		} as const satisfies QueryState;
+
+		it('falls back to the previous query for fields the form omits', () => {
+			const { query } = parseQuery(new FormData(), previous);
+
+			expect(query).toEqual<QueryState>({
+				wikiUrl: previous.wikiUrl,
+				pageTitle: '',
+				targetText: '',
+				order: 'desc',
+			});
+		});
+
+		it('reports a submitted wiki URL that cannot be parsed', () => {
+			const formData = new FormData();
+			formData.set('wikiUrl', 'not a url');
+
+			expect(parseQuery(formData, previous).submittedWikiUrl).toBeNull();
 		});
 	});
 }

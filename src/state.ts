@@ -1,5 +1,5 @@
 /**
- * Types for application state
+ * Types and guards for application state
  */
 
 /** What the user is searching for: what the form holds and what a result is about. */
@@ -23,12 +23,19 @@ export type InitialState = {
 export type MatchHistory = readonly [...number[], number];
 
 /** The outcomes that record what the scan has seen: matches and a cursor. */
-export type ProgressOutcome = {
-	status: 'found';
-	matches: MatchHistory;
-	/** The last revision the stream yielded. */
-	cursor: number;
-};
+export type ProgressOutcome =
+	| {
+			status: 'found';
+			matches: MatchHistory;
+			/** The last revision the stream yielded. */
+			cursor: number;
+	  }
+	| {
+			status: 'exhausted';
+			matches: MatchHistory;
+			/** The last revision the stream yielded. */
+			cursor: number;
+	  };
 
 /** What a completed search produced. */
 export type OutcomeState =
@@ -50,3 +57,14 @@ export type SearchOutcomeState = QueryState &
 
 /** What the result view renders. */
 export type ResultViewState = QueryState & (InitialState | OutcomeState);
+
+/**
+ * Whether an outcome recorded what the scan has seen so far.
+ *
+ * The guard keeps the caller's own shape, so fields outside the outcome stay
+ * available after narrowing.
+ */
+export const hasProgress = <T extends InitialState | OutcomeState>(
+	state: T,
+): state is T & ProgressOutcome =>
+	state.status === 'found' || state.status === 'exhausted';
