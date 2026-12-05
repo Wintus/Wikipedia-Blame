@@ -1,5 +1,6 @@
 import {
 	type InitialState,
+	type MatchHistory,
 	type OutcomeState,
 	type QueryState,
 	type ResultViewState,
@@ -28,6 +29,11 @@ const getRevisionUrl = (
 	}
 	return url;
 };
+
+/**
+ * Gets the latest match from the accumulated list.
+ */
+const latestMatch = (matches: MatchHistory): number => matches.at(-1)!;
 
 /**
  * Keeps the status switch exhaustive: adding a status without a case becomes a
@@ -59,9 +65,10 @@ function ResultContent({ state, isPending }: Props) {
 				</div>
 			);
 		case 'found': {
+			const revisionId = latestMatch(state.matches);
 			const revisionUrl = getRevisionUrl(
 				state.wikiUrl,
-				state.revisionId,
+				revisionId,
 				state.order,
 			);
 
@@ -76,7 +83,7 @@ function ResultContent({ state, isPending }: Props) {
 							<q>{state.targetText}</q>
 						</dd>
 						<dt>Revision ID</dt>
-						<dd>{state.revisionId}</dd>
+						<dd>{revisionId}</dd>
 					</dl>
 					<a
 						href={revisionUrl.toString()}
@@ -145,7 +152,7 @@ if (import.meta.vitest) {
 
 		it('prioritizes isPending over the result state', () => {
 			const successState = createState(
-				{ status: 'found', revisionId: 12345 },
+				{ status: 'found', matches: [12345], cursor: 12345 },
 				{ pageTitle: 'Test Article', targetText: 'Test Text' },
 			);
 			render(<ResultView state={successState} isPending={true} />);
@@ -176,7 +183,7 @@ if (import.meta.vitest) {
 
 		it('displays successful result with full details', () => {
 			const successState = createState(
-				{ status: 'found', revisionId: 12345 },
+				{ status: 'found', matches: [12345], cursor: 12345 },
 				{ pageTitle: 'Test Article', targetText: 'Test Text' },
 			);
 			render(<ResultView state={successState} />);
@@ -194,7 +201,7 @@ if (import.meta.vitest) {
 
 		it('renders the details as a definition list', () => {
 			const successState = createState(
-				{ status: 'found', revisionId: 12345 },
+				{ status: 'found', matches: [12345], cursor: 12345 },
 				{ pageTitle: 'Test Article', targetText: 'Test Text' },
 			);
 			const { container } = render(<ResultView state={successState} />);
@@ -216,7 +223,7 @@ if (import.meta.vitest) {
 
 		it('renders revision link', () => {
 			const successState = createState(
-				{ status: 'found', revisionId: 12345 },
+				{ status: 'found', matches: [12345], cursor: 12345 },
 				{ pageTitle: 'Test Article', targetText: 'Test Text' },
 			);
 			render(<ResultView state={successState} />);
@@ -230,7 +237,7 @@ if (import.meta.vitest) {
 
 		it('exposes the card as a status region', () => {
 			const successState = createState(
-				{ status: 'found', revisionId: 12345 },
+				{ status: 'found', matches: [12345], cursor: 12345 },
 				{ pageTitle: 'Test Article', targetText: 'Test Text' },
 			);
 			render(<ResultView state={successState} />);

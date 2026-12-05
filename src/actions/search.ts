@@ -9,6 +9,15 @@ export type ResolvePageId = (
 	pageTitle: string,
 ) => Promise<number>;
 
+/** Parses an optional positive decimal revision ID, ignoring empty and malformed values. */
+const parseRevId = (value: string | undefined): number | undefined => {
+	if (!value || !/^\d+$/.test(value)) {
+		return undefined;
+	}
+	const parsed = Number(value);
+	return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
+};
+
 /**
  * Resolves the submitted title to a page ID and searches the article's
  * revisions for the first one whose text contains the target text.
@@ -26,8 +35,8 @@ export async function searchAction(
 	const pageTitle = formData.get('pageTitle')?.toString().trim() ?? '';
 	const targetText = formData.get('targetText')?.toString() ?? '';
 	const orderStr = formData.get('order')?.toString();
-	const startRevIdStr = formData.get('startRevId')?.toString();
-	const endRevIdStr = formData.get('endRevId')?.toString();
+	const startRevId = parseRevId(formData.get('startRevId')?.toString());
+	const endRevId = parseRevId(formData.get('endRevId')?.toString());
 
 	const submittedWikiUrl =
 		wikiUrlStr && URL.canParse(wikiUrlStr) ? new URL(wikiUrlStr) : null;
@@ -39,6 +48,8 @@ export async function searchAction(
 		pageTitle,
 		targetText,
 		order,
+		...(startRevId != null ? { startRevId } : {}),
+		...(endRevId != null ? { endRevId } : {}),
 	};
 
 	// Validate inputs
@@ -91,33 +102,35 @@ export async function searchAction(
 		order: 'asc' | 'desc';
 		startRevId?: number;
 		endRevId?: number;
-	} = { order };
-	const startRevId = startRevIdStr ? Number.parseInt(startRevIdStr, 10) : NaN;
-	if (Number.isSafeInteger(startRevId)) {
-		options.startRevId = startRevId;
-	}
-	const endRevId = endRevIdStr ? Number.parseInt(endRevIdStr, 10) : NaN;
-	if (Number.isSafeInteger(endRevId)) {
-		options.endRevId = endRevId;
-	}
+	} = {
+		order,
+		...(startRevId != null ? { startRevId } : {}),
+		...(endRevId != null ? { endRevId } : {}),
+	};
 
 	try {
 		// Fetch all revisions
 		const revisions = fetchAllRevisions(wikiUrl, pageId, options);
 
-		// Find occurrence of target text
+		// Find the first occurrence of the target text
 		const result = await scan(
 			(item) => (item.text.includes(targetText) ? item.rev : null),
 			revisions,
 		);
-		if (result.type === 'error') {
-			throw result.error;
-		}
-		const foundRevisionId = result.type === 'found' ? result.value : null;
 
-		return foundRevisionId == null
-			? { ...resolvedQuery, status: 'not-found' }
-			: { ...resolvedQuery, status: 'found', revisionId: foundRevisionId };
+		switch (result.type) {
+			case 'found':
+				return {
+					...resolvedQuery,
+					status: 'found',
+					matches: [result.value] as const,
+					cursor: result.last.rev,
+				};
+			case 'end':
+				return { ...resolvedQuery, status: 'not-found' };
+			case 'error':
+				throw result.error;
+		}
 	} catch (error) {
 		console.error('Search failed:', error);
 		return {
@@ -243,7 +256,8 @@ if (import.meta.vitest) {
 			expect(result).toEqual<SearchOutcomeState>({
 				...submittedQuery,
 				status: 'found',
-				revisionId: 2,
+				matches: [2],
+				cursor: 2,
 			});
 		});
 
@@ -269,7 +283,8 @@ if (import.meta.vitest) {
 			expect(result).toEqual<SearchOutcomeState>({
 				...submittedQuery,
 				status: 'found',
-				revisionId: 2,
+				matches: [2],
+				cursor: 2,
 			});
 		});
 
@@ -390,7 +405,8 @@ if (import.meta.vitest) {
 				...submittedQuery,
 				order: 'desc',
 				status: 'found',
-				revisionId: 2,
+				matches: [2],
+				cursor: 2,
 			});
 			expect(vi.mocked(fetchAllRevisions)).toHaveBeenCalledWith(
 				expect.anything(),
@@ -507,6 +523,38 @@ if (import.meta.vitest) {
 			);
 		});
 
+		it('ignores malformed boundaries and treats them as absent', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 1, text: 'Some text' },
+					{ rev: 2, text: 'Contains Test Text' },
+				]),
+			);
+
+			const formData = createFormData({
+				startRevId: '123abc',
+				endRevId: '-456',
+			});
+
+			const result = await searchAction(
+				defaultPrevState,
+				formData,
+				resolvePageId,
+			);
+
+			expect(vi.mocked(fetchAllRevisions)).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				123,
+				{ order: 'asc' },
+			);
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'found',
+				matches: [2],
+				cursor: 2,
+			});
+		});
+
 		it('calls fetchAllRevisions with order when provided in form data', async () => {
 			vi.mocked(fetchAllRevisions).mockImplementation(() =>
 				createAsyncGenerator([
@@ -596,6 +644,37 @@ if (import.meta.vitest) {
 				456,
 				{ order: 'asc', startRevId: 123, endRevId: 789 },
 			);
+		});
+
+		it('keeps the submitted boundaries in the outcome', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 1, text: 'Some text' },
+					{ rev: 2, text: 'Contains Test Text' },
+				]),
+			);
+			resolvePageId.mockResolvedValue(456);
+
+			const formData = createFormData({
+				startRevId: '123',
+				endRevId: '789',
+			});
+
+			const result = await searchAction(
+				defaultPrevState,
+				formData,
+				resolvePageId,
+			);
+
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				pageId: 456,
+				startRevId: 123,
+				endRevId: 789,
+				status: 'found',
+				matches: [2],
+				cursor: 2,
+			});
 		});
 	});
 }

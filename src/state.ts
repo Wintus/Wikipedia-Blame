@@ -8,6 +8,10 @@ export type QueryState = {
 	pageTitle: string;
 	targetText: string;
 	order: 'asc' | 'desc';
+	/** The start boundary as submitted; a continuation replaces it with the cursor. */
+	startRevId?: number;
+	/** The end boundary, kept across continuations. */
+	endRevId?: number;
 };
 
 /** The `useActionState` initial value: no search has run yet. */
@@ -15,10 +19,21 @@ export type InitialState = {
 	status: 'initial';
 };
 
+/** Every match in search order; the newest match is last. */
+export type MatchHistory = readonly [...number[], number];
+
+/** The outcomes that record what the scan has seen: matches and a cursor. */
+export type ProgressOutcome = {
+	status: 'found';
+	matches: MatchHistory;
+	/** The last revision the stream yielded. */
+	cursor: number;
+};
+
 /** What a completed search produced. */
 export type OutcomeState =
+	| ProgressOutcome
 	| { status: 'not-found' }
-	| { status: 'found'; revisionId: number }
 	| { status: 'error'; message: string };
 
 /** The whole action state: query, the page it resolved to, and the outcome. */
