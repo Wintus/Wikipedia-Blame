@@ -1,4 +1,4 @@
-import { startTransition, useState, type SubmitEvent } from 'react';
+import { startTransition, useState, type Ref, type SubmitEvent } from 'react';
 import { type QueryState } from '../state';
 import { WikiSelector } from './WikiSelector';
 import { PageTitleInput } from './PageTitleInput';
@@ -7,9 +7,19 @@ type Props = {
 	formAction: (formData: FormData) => void;
 	isPending: boolean;
 	state: QueryState;
+	/** Lets the app read the current DOM values for a continuation. */
+	formRef?: Ref<HTMLFormElement>;
+	/** Called before a fresh search is dispatched, not for continuations. */
+	onSearchStart?: () => void;
 };
 
-export function SearchForm({ formAction, isPending, state }: Props) {
+export function SearchForm({
+	formAction,
+	isPending,
+	state,
+	formRef,
+	onSearchStart,
+}: Props) {
 	const [wikiUrl, setWikiUrl] = useState(state.wikiUrl);
 
 	/*
@@ -19,12 +29,18 @@ export function SearchForm({ formAction, isPending, state }: Props) {
 	 */
 	const handleSubmit = (e: SubmitEvent<HTMLFormElement>) => {
 		e.preventDefault();
+		onSearchStart?.();
 		const formData = new FormData(e.currentTarget);
 		startTransition(() => formAction(formData));
 	};
 
 	return (
-		<form className="search-form" name="searchForm" onSubmit={handleSubmit}>
+		<form
+			className="search-form"
+			name="searchForm"
+			ref={formRef}
+			onSubmit={handleSubmit}
+		>
 			<WikiSelector defaultWiki={wikiUrl} onChange={setWikiUrl} />
 
 			<PageTitleInput wikiUrl={wikiUrl} />
@@ -195,6 +211,35 @@ if (import.meta.vitest) {
 			// Verify wiki is correctly selected
 			const wikiUrl = formDataArg.get('wikiUrl') as string;
 			expect(wikiUrl).toEqual('https://en.wikipedia.org/');
+		});
+
+		it('exposes the form element and notifies before dispatching a search', async () => {
+			const user = userEvent.setup();
+			const formRef: { current: HTMLFormElement | null } = { current: null };
+			const onSearchStart = vi.fn();
+			await act(async () =>
+				renderWithQuery(
+					<SearchForm
+						{...defaultProps}
+						formRef={formRef}
+						onSearchStart={onSearchStart}
+					/>,
+				),
+			);
+
+			await user.type(
+				screen.getByLabelText(/Wiki Article Title:/i),
+				'Albert Einstein',
+			);
+			await user.click(
+				screen.getByRole('button', { name: /Find An Occurrence/i }),
+			);
+
+			expect(formRef.current).toBeInstanceOf(HTMLFormElement);
+			expect(onSearchStart).toHaveBeenCalledTimes(1);
+			expect(onSearchStart.mock.invocationCallOrder[0]).toBeLessThan(
+				mockFormAction.mock.invocationCallOrder[0] ?? 0,
+			);
 		});
 
 		it('renders the startRevId input field', async () => {
