@@ -1,4 +1,5 @@
 import { fetchAllRevisions, isNotFoundError } from '../services/MediaWikiAPIs';
+import { type RevisionResult } from '../services/revisionStream';
 import { scan } from '../lib/async-generator';
 import {
 	hasProgress,
@@ -79,7 +80,7 @@ export const parseQuery = (
 
 /** The part of a previous outcome that a continuation reuses. */
 type Continuation = {
-	matches: MatchHistory;
+	matches: readonly number[];
 	cursor: number;
 	pageId: number;
 };
@@ -89,6 +90,16 @@ const appendMatch = (
 	matches: readonly number[],
 	match: number,
 ): MatchHistory => [...matches, match] as const;
+
+/** Narrows a match list to one with at least one match. */
+const hasMatches = (matches: readonly number[]): matches is MatchHistory =>
+	matches.length > 0;
+
+/** Whether an outcome holds the matches and cursor that a continuation resumes from. */
+const isResumable = (
+	state: SearchState,
+): state is SearchState & { matches: readonly number[]; cursor: number } =>
+	hasProgress(state) && state.cursor != null;
 
 /**
  * Resolves the submitted title to a page ID and searches the article's
@@ -147,7 +158,7 @@ export async function searchAction(
 	if (
 		wantsContinuation &&
 		prevState.pageId != null &&
-		hasProgress(prevState) &&
+		isResumable(prevState) &&
 		sameQuery(prevState, query)
 	) {
 		continuation = {
@@ -190,50 +201,11 @@ export async function searchAction(
 		...(query.endRevId != null ? { endRevId: query.endRevId } : {}),
 	};
 
+	let revisions: AsyncGenerator<RevisionResult, void, unknown>;
 	try {
-		// Fetch all revisions
-		const revisions = fetchAllRevisions(query.wikiUrl, pageId, options);
-
-		/*
-		 * Skip the cursor revision and any revision already in matches. The
-		 * predicate stays a named closure so it can be replaced later.
-		 */
-		const containsTarget = (text: string) => text.includes(query.targetText);
-		const knownMatches = new Set(continuation?.matches ?? []);
-		const isKnown = (rev: number) =>
-			rev === continuation?.cursor || knownMatches.has(rev);
-
-		const result = await scan(
-			(item) =>
-				isKnown(item.rev) || !containsTarget(item.text) ? null : item.rev,
-			revisions,
-		);
-
-		switch (result.type) {
-			case 'found':
-				return {
-					...resolvedQuery,
-					status: 'found',
-					matches: appendMatch(
-						continuation?.matches ?? [],
-						result.value,
-					),
-					cursor: result.last.rev,
-				};
-			case 'end':
-				if (continuation == null) {
-					return { ...resolvedQuery, status: 'not-found' };
-				}
-				return {
-					...resolvedQuery,
-					status: 'exhausted',
-					matches: continuation.matches,
-					cursor: result.last?.rev ?? continuation.cursor,
-				};
-			case 'error':
-				throw result.error;
-		}
+		revisions = fetchAllRevisions(query.wikiUrl, pageId, options);
 	} catch (error) {
+		// A failure before the stream starts is not an interruption.
 		console.error('Search failed:', error);
 		return {
 			...resolvedQuery,
@@ -241,6 +213,68 @@ export async function searchAction(
 			message:
 				error instanceof Error ? error.message : 'An unknown error occurred',
 		};
+	}
+
+	/*
+	 * Skip the cursor revision and any revision already in matches. The
+	 * predicate stays a named closure so it can be replaced later.
+	 */
+	const containsTarget = (text: string) => text.includes(query.targetText);
+	const knownMatches = new Set(continuation?.matches ?? []);
+	const isKnown = (rev: number) =>
+		rev === continuation?.cursor || knownMatches.has(rev);
+
+	const result = await scan(
+		(item) =>
+			isKnown(item.rev) || !containsTarget(item.text) ? null : item.rev,
+		revisions,
+	);
+
+	switch (result.type) {
+		case 'found':
+			return {
+				...resolvedQuery,
+				status: 'found',
+				matches: appendMatch(continuation?.matches ?? [], result.value),
+				cursor: result.last.rev,
+			};
+		case 'end': {
+			/*
+			 * A continuation with no earlier match has nothing to show even when
+			 * it scanned to the end, so it stays not-found.
+			 */
+			if (continuation == null) {
+				return { ...resolvedQuery, status: 'not-found' };
+			}
+			if (!hasMatches(continuation.matches)) {
+				return { ...resolvedQuery, status: 'not-found' };
+			}
+			return {
+				...resolvedQuery,
+				status: 'exhausted',
+				matches: continuation.matches,
+				cursor: result.last?.rev ?? continuation.cursor,
+			};
+		}
+		case 'error': {
+			/*
+			 * Keep what the scan already saw: the earlier matches and the last
+			 * yielded revision, so a manual resume repeats as little as possible.
+			 */
+			const matches = continuation?.matches ?? [];
+			const cursor = result.last?.rev ?? continuation?.cursor ?? null;
+			console.error('Search interrupted:', result.error);
+			return {
+				...resolvedQuery,
+				status: 'interrupted',
+				matches,
+				cursor,
+				message:
+					result.error instanceof Error
+						? result.error.message
+						: 'An unknown error occurred',
+			};
+		}
 	}
 }
 
@@ -274,6 +308,14 @@ if (import.meta.vitest) {
 	): AsyncGenerator<never> {
 		// Yield nothing, just throw immediately
 		yield* []; // Ensures it's a valid generator
+		throw errorToThrow;
+	}
+
+	async function* createFailingAsyncGeneratorAfter<T>(
+		items: ReadonlyArray<T>,
+		errorToThrow: unknown,
+	): AsyncGenerator<T> {
+		yield* items;
 		throw errorToThrow;
 	}
 
@@ -545,7 +587,7 @@ if (import.meta.vitest) {
 			});
 		});
 
-		it('handles API exceptions gracefully', async () => {
+		it('keeps a failure before any revision as an interrupted scan', async () => {
 			// Mock API throwing an exception
 			vi.mocked(fetchAllRevisions).mockImplementation(() =>
 				createFailingAsyncGenerator(new Error('Network error')),
@@ -559,13 +601,41 @@ if (import.meta.vitest) {
 
 			expect(result).toEqual<SearchOutcomeState>({
 				...submittedQuery,
-				status: 'error',
+				status: 'interrupted',
+				matches: [],
+				cursor: null,
 				message: 'Network error',
 			});
 			expect(consoleErrorSpy).toHaveBeenCalledWith(
-				'Search failed:',
+				'Search interrupted:',
 				expect.any(Error),
 			);
+		});
+
+		it('keeps the last scanned revision when a fresh scan is interrupted', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createFailingAsyncGeneratorAfter(
+					[
+						{ rev: 1, text: 'Some text' },
+						{ rev: 2, text: 'Another text' },
+					],
+					new Error('Network error'),
+				),
+			);
+
+			const result = await searchAction(
+				defaultPrevState,
+				createFormData(),
+				resolvePageId,
+			);
+
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'interrupted',
+				matches: [],
+				cursor: 2,
+				message: 'Network error',
+			});
 		});
 
 		it('handles non-Error exceptions', async () => {
@@ -582,13 +652,156 @@ if (import.meta.vitest) {
 
 			expect(result).toEqual<SearchOutcomeState>({
 				...submittedQuery,
-				status: 'error',
+				status: 'interrupted',
+				matches: [],
+				cursor: null,
 				message: 'An unknown error occurred',
 			});
 			expect(consoleErrorSpy).toHaveBeenCalledWith(
-				'Search failed:',
+				'Search interrupted:',
 				'Unknown error',
 			);
+		});
+
+		it('keeps the accumulated matches when a continuation is interrupted', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createFailingAsyncGeneratorAfter(
+					[
+						{ rev: 2, text: 'Contains Test Text' },
+						{ rev: 3, text: 'More text' },
+					],
+					new Error('Network error'),
+				),
+			);
+
+			const result = await searchAction(
+				foundPrevState,
+				createFormData({ intent: 'continue' }),
+				resolvePageId,
+			);
+
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'interrupted',
+				matches: [2],
+				cursor: 3,
+				message: 'Network error',
+			});
+		});
+
+		it('keeps the previous cursor when a continuation yields nothing', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createFailingAsyncGenerator(new Error('Network error')),
+			);
+
+			const result = await searchAction(
+				foundPrevState,
+				createFormData({ intent: 'continue' }),
+				resolvePageId,
+			);
+
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'interrupted',
+				matches: [2],
+				cursor: 2,
+				message: 'Network error',
+			});
+		});
+
+		it('resumes an interrupted continuation that has matches', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 2, text: 'Contains Test Text' },
+					{ rev: 3, text: 'More text' },
+					{ rev: 4, text: 'Contains Test Text again' },
+				]),
+			);
+			const previous = {
+				...submittedQuery,
+				status: 'interrupted',
+				matches: [2],
+				cursor: 3,
+				message: 'Network error',
+			} as const satisfies SearchState;
+
+			const result = await searchAction(
+				previous,
+				createFormData({ intent: 'continue' }),
+				resolvePageId,
+			);
+
+			expect(resolvePageId).not.toHaveBeenCalled();
+			expect(vi.mocked(fetchAllRevisions)).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				123,
+				{ order: 'asc', startRevId: 3 },
+			);
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'found',
+				matches: [2, 4],
+				cursor: 4,
+			});
+		});
+
+		it('reports not-found when a zero-match continuation reaches the end', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([{ rev: 3, text: 'More text' }]),
+			);
+			const previous = {
+				...submittedQuery,
+				status: 'interrupted',
+				matches: [],
+				cursor: 2,
+				message: 'Network error',
+			} as const satisfies SearchState;
+
+			const result = await searchAction(
+				previous,
+				createFormData({ intent: 'continue' }),
+				resolvePageId,
+			);
+
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'not-found',
+			});
+		});
+
+		it('ignores a continue request when the interrupted scan has no cursor', async () => {
+			vi.mocked(fetchAllRevisions).mockImplementation(() =>
+				createAsyncGenerator([
+					{ rev: 1, text: 'Some text' },
+					{ rev: 2, text: 'Contains Test Text' },
+				]),
+			);
+			const previous = {
+				...submittedQuery,
+				status: 'interrupted',
+				matches: [],
+				cursor: null,
+				message: 'Network error',
+			} as const satisfies SearchState;
+
+			const result = await searchAction(
+				previous,
+				createFormData({ intent: 'continue' }),
+				resolvePageId,
+			);
+
+			expect(resolvePageId).toHaveBeenCalled();
+			expect(vi.mocked(fetchAllRevisions)).toHaveBeenCalledWith(
+				submittedQuery.wikiUrl,
+				123,
+				{ order: 'asc' },
+			);
+			expect(result).toEqual<SearchOutcomeState>({
+				...submittedQuery,
+				status: 'found',
+				matches: [2],
+				cursor: 2,
+			});
 		});
 
 		it('calls fetchAllRevisions with endRevId when provided in form data', async () => {

@@ -102,6 +102,16 @@ function ResultContent({ state, isPending }: Props) {
 					No more occurrences in the searched range.
 				</div>
 			);
+		case 'interrupted':
+			return (
+				<div className="result-view error">
+					<p>Search interrupted before it finished.</p>
+					<details>
+						<summary>Show details</summary>
+						<pre>{state.message}</pre>
+					</details>
+				</div>
+			);
 		default:
 			return assertNever(state);
 	}
@@ -196,6 +206,21 @@ if (import.meta.vitest) {
 			render(<ResultView state={exhaustedState} />);
 
 			expect(screen.getByText(/no more occurrences/i)).toBeTruthy();
+		});
+
+		it('summarizes an interrupted scan and hides the raw error', () => {
+			const interruptedState = createState({
+				status: 'interrupted',
+				matches: [],
+				cursor: 2,
+				message: 'Network error',
+			});
+			render(<ResultView state={interruptedState} />);
+
+			expect(screen.getByText(/search interrupted/i)).toBeTruthy();
+			expect(
+				screen.getByText('Network error').closest('details'),
+			).not.toBeNull();
 		});
 
 		it('displays successful result with full details', () => {

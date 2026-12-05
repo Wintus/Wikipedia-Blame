@@ -35,6 +35,15 @@ export type ProgressOutcome =
 			matches: MatchHistory;
 			/** The last revision the stream yielded. */
 			cursor: number;
+	  }
+	| {
+			status: 'interrupted';
+			/** Matches collected before the failure; may be empty. */
+			matches: readonly number[];
+			/** The last revision the stream yielded, or null when none was seen. */
+			cursor: number | null;
+			/** The raw failure message, shown behind a disclosure. */
+			message: string;
 	  };
 
 /** What a completed search produced. */
@@ -67,4 +76,6 @@ export type ResultViewState = QueryState & (InitialState | OutcomeState);
 export const hasProgress = <T extends InitialState | OutcomeState>(
 	state: T,
 ): state is T & ProgressOutcome =>
-	state.status === 'found' || state.status === 'exhausted';
+	state.status === 'found' ||
+	state.status === 'exhausted' ||
+	state.status === 'interrupted';
