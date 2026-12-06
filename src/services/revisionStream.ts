@@ -28,8 +28,7 @@ export type RevisionResult = {
  * a page of results plus that token.
  */
 export type RevisionEvent =
-	| ({ type: 'revision' } & RevisionResult)
-	| { type: 'cursor'; token: string };
+	({ type: 'revision' } & RevisionResult) | { type: 'cursor'; token: string };
 
 /**
  * The part of a revision that `decodeRevisions` reads.
