@@ -56,3 +56,11 @@ The decision above stands unchanged. Some identifiers and the helper's location 
 - The helpers moved from `src/utils/async-generator.ts` to `src/lib/async-generator.ts`.
 - The `gen` affixes were dropped: `genFindMap` → `findMap`, `genFind` → `find`, `mapGen` → `map`.
 - The `Predicate` type was renamed `PartialMapper`, since it returns a mapped value or `null` rather than a boolean.
+
+## Update (2026-12-06)
+
+The linear-scan decision still stands, but "first match" now means the first new match per request:
+
+- `searchAction` uses `scan`. `scan` returns the first mapped value, the last revision it yielded, or the stream failure as data, so the action can record a cursor and keep partial results.
+- `findMap` and the private `map`/`find` helpers were removed because `scan` subsumes them.
+- `Next occurrence` resumes from the last-scanned revision rather than the article start; the sampling rationale is unaffected (ADR-008).

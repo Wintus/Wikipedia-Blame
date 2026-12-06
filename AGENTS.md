@@ -8,7 +8,7 @@ Use the npm scripts in `package.json` (`dev`, `build`, `test`, `test:watch`, `li
 
 ## Architecture
 
-Form → `searchAction` (`src/actions/search.ts`) → `fetchAllRevisions` (async generator yielding `{ rev, text }`) → `findMap` (first match, early exit) → one final `SearchState` via `useActionState`. Flow and architecture invariants: `docs/architecture-overview.md`. Decisions: `docs/adr/`. Implementation contracts: `docs/implementation-notes.md`.
+Form → `searchAction` (`src/actions/search.ts`) → `fetchAllRevisions` (async generator yielding `{ rev, text }`) → `scan` (first new match, last scanned revision, or stream failure) → one final `SearchState` via `useActionState`; a cursor continues from the last scanned revision. Flow and architecture invariants: `docs/architecture-overview.md`. Decisions: `docs/adr/`. Implementation contracts: `docs/implementation-notes.md`.
 
 ## Tests
 

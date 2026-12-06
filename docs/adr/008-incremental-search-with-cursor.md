@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (2026-12-05). Implementation pending.
+Accepted (2026-12-05). Implemented (2026-12-06).
 
 ## Context
 
@@ -30,7 +30,7 @@ Every match is kept in `matches`, in search order. The newest match is the last 
 
 ### Outcomes distinguish five situations
 
-The state distinguishes `found` (a match, with a cursor), `exhausted` (no more matches, with a cursor), `interrupted` (a mid-scan failure that keeps the matches and cursor collected so far), `not-found` (the scanned range completed with no match), and `error` (validation, page ID lookup, or a failure before the stream starts). `found` and `exhausted` always have at least one match. A continuation that reaches the end without a new match is `exhausted` when an earlier match exists, and `not-found` otherwise.
+The state distinguishes `found` (a match, with a cursor), `exhausted` (no more matches, with a cursor), `interrupted` (a mid-scan failure that keeps the matches and cursor collected so far), `not-found` (the scanned range completed with no match), and `error` (validation or page ID lookup; no stream was scanned). `found` and `exhausted` always have at least one match. A continuation that reaches the end without a new match is `exhausted` when an earlier match exists, and `not-found` otherwise.
 
 ### A continuation says so, and is still validated
 
@@ -40,7 +40,7 @@ The cursor itself is never submitted. The action reads it from the previous outc
 
 ### A continuation reuses the page ID
 
-A validated continuation reuses the resolved page ID instead of repeating the lookup. The query equality check proves the title is the same, so the ID belongs to it. A fresh search resolves the page ID through the existing query cache. This refines ADR-006: the ID is still derived from the title inside the action, but a continuation does not repeat the lookup.
+A validated continuation reuses the resolved page ID instead of repeating the lookup. The query equality check proves the title is the same, so the ID belongs to it. A continuation requires a numeric page ID; a resumable outcome without one is treated as a fresh search. A fresh search resolves the page ID through the existing query cache. This refines ADR-006: the ID is still derived from the title inside the action, but a continuation does not repeat the lookup.
 
 ### Resume from the cursor
 
@@ -56,7 +56,7 @@ The predicate for this iteration is the literal "the text contains the target". 
 
 ### UI
 
-The result view lists the accumulated matches in search order and announces only the latest change; the list itself is not a live region, so a continuation does not re-announce the whole history. `found` offers `Next occurrence`. `interrupted` offers `Resume` when a cursor exists and shows the message only otherwise. `exhausted` shows an end message and no button; `not-found` and `error` offer no continuation. A pending continuation keeps the list visible, while a pending fresh search replaces the card.
+The result view lists the accumulated matches in search order and announces only the latest change; the list itself is not a live region, so a continuation does not re-announce the whole history. `found` offers `Next occurrence`. `interrupted` always shows the raw message behind a disclosure and offers `Resume` when a cursor exists. `exhausted` shows an end message and no button; `not-found` and `error` offer no continuation. A pending continuation keeps the list visible, while a pending fresh search replaces the card.
 
 ## Consequences
 

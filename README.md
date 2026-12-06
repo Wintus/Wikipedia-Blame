@@ -6,14 +6,16 @@ A tool for finding when specific text first appeared in a Wikipedia article's hi
 
 ## Overview
 
-Wikipedia-Blame walks a page's revision history in order and stops at the first revision whose text contains what you entered. It talks to the MediaWiki APIs directly from the browser and streams the history, so long articles do not need to fit in memory.
+Wikipedia-Blame walks a page's revision history in order and stops at the first revision whose text contains what you entered. You can then ask for the next occurrence, and each request resumes from the last revision it scanned instead of starting over. It talks to the MediaWiki APIs directly from the browser and streams the history, so long articles do not need to fit in memory.
 
 ## Features
 
 - Search the full revision history, oldest first or newest first.
+- Continue to the next occurrence without rescanning the history from the start.
+- Resume a search that was interrupted mid-scan with the matches it already found.
 - Limit the range with an optional start revision ID and/or end revision ID.
 - Resolve the article title before searching; a missing page or a failed lookup is reported next to the input, with a retry button.
-- Open the matching revision as a diff against the neighbouring change.
+- Open each matching revision as a diff against the neighbouring change.
 - Works with English and Japanese Wikipedia.
 
 ## Getting Started
