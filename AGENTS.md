@@ -4,7 +4,7 @@ Finds the first revision of a Wikipedia article whose text contains a given stri
 
 ## Commands
 
-Use the npm scripts in `package.json` (`dev`, `build`, `test`, `test:watch`, `lint`, `format`).
+Use the npm scripts in `package.json` (`dev`, `build`, `test`, `test:watch`, `lint`, `format`). Node 22.12+ and npm 11.11+ are required, both declared in `package.json` — see `docs/developer-notes.md` before touching the lockfile.
 
 ## Architecture
 
