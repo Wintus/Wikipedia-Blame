@@ -18,7 +18,7 @@ Wikipedia-Blame walks a page's revision history in order and stops at the first 
 
 ## Getting Started
 
-Requires Node.js 22.12 or newer (see `engines` in `package.json`).
+Requires Node.js 22.12 or newer and npm 11.11 or newer. Both floors are declared in `package.json`: npm refuses to install below its floor, while Node's is a warning only. See [`docs/developer-notes.md`](docs/developer-notes.md) for why.
 
 ```sh
 npm ci
