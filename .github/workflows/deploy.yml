@@ -32,6 +32,8 @@ jobs:
         with:
           node-version: '26'
           cache: 'npm'
+      - name: Pin npm
+        run: npm install --global npm@12.2.3
       - name: Install dependencies
         run: npm ci
       - name: Setup Pages
